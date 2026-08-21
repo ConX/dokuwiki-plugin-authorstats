@@ -134,7 +134,9 @@ class syntax_plugin_authorstats extends DokuWiki_Syntax_Plugin
             array_push($labels,  date("Y-M", strtotime("-$i months")));
         }
 
-        $totalpm = array_reverse($totalpm);       // For some odd reason the charting tool needs this is the reverse order of the labels...
+        // Keep the labels and the data aligned (both in chronological order)
+        $totalpm = array_reverse($totalpm);
+        $labels  = array_reverse($labels);
         if (isset($inopts["sort"])) {
             if (preg_match("/^(desc|descending|rev|reverse)$/", $inopts["sort"])) {    // Reverse the sort order from the default
                 $totalpm = array_reverse($totalpm);
@@ -142,24 +144,59 @@ class syntax_plugin_authorstats extends DokuWiki_Syntax_Plugin
             }
         }
 
-        // Append the parameters for the Axes Titles
-        $url  = "https://chart.googleapis.com/chart";
-        $url .= "?cht=bhs";                                                                // Chart type; https://developers.google.com/chart/image/docs/gallery/chart_gall
-        $url .= "&chs=500x600";                                                            // Chart size (width x height); The overall size is very limited, max total pixel has to be less than 300k.
-        $url .= "&chxt=y,y,x,x";                                                           // Visible axes
-        $url .= "&chco=0000F0";                                                            // Series colors
-        $url .= "&chds=a";                                                                 // Scale for text format with custom range; a == automatic scaling
-        $url .= "&chbh=a";                                                                 // Bar Width and Spacing; a == bars will resize to fit in the chart
-        $url .= "&chxr=0,1,12|1,0,100|3,0,100";                                            // Axis ranges
-        $url .= "&chxp=1,2,3,4,5,6,7,8,9,10,11,12|1,50|3,50";                              // Axis label positions
-        $url .= "&chxl=0:|" . implode("|", $labels) . "|1:|Yr-Mon|3:|Num_of_Contributions";  // Axis labels
-        $url .= "&chd=t:" . implode(",", $totalpm);                                           // Chart data string
+        // The Google Image Chart API (chart.googleapis.com) has been retired, so
+        // render the chart as a self-contained inline SVG instead of an external image.
+        $output .= $this->_renderYearGraphSVG($labels, $totalpm);
         if ($conf['allowdebug']) {
             $end_time = microtime(true);
             $execution_time = ($end_time - $start_time);
             dbglog(__FUNCTION__ . " time:" . $execution_time, "AUTHORSTATS PLUGIN");
         }
-        return $output . "<img src=\"" . $url . "\">";
+        return $output;
+    }
+
+    // Renders the yearly contributions as a self-contained inline SVG bar chart
+    function _renderYearGraphSVG($labels, $data)
+    {
+        $n = count($labels);
+        if ($n === 0) return "";
+
+        $rowH   = 22;   // Vertical space per row
+        $barH   = 14;   // Bar height
+        $labelW = 58;   // Space reserved for the month label
+        $gap    = 6;    // Space between label and bar
+        $plotW  = 320;  // Maximum bar length
+        $margin = 6;    // Outer margin
+
+        $width  = $labelW + $gap + $plotW + 45;
+        $height = $n * $rowH + 2 * $margin;
+
+        $max = 0;
+        foreach ($data as $v) $max = max($max, (int) $v);
+
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' . $width . '" height="' . $height . '" role="img">';
+
+        for ($i = 0; $i < $n; $i++) {
+            $v = (int) $data[$i];
+            $y = $margin + $i * $rowH + $rowH / 2;
+
+            // Month label
+            $svg .= '<text x="' . ($labelW - $gap) . '" y="' . $y . '" text-anchor="end" dominant-baseline="middle" font-family="Arial,Helvetica,sans-serif" font-size="11" fill="#333333">' . hsc($labels[$i]) . '</text>';
+
+            // Contribution bar
+            $barLen = ($max > 0) ? round($v / $max * $plotW, 2) : 0;
+            if ($barLen > 0) {
+                $svg .= '<rect x="' . ($labelW + $gap) . '" y="' . ($y - $barH / 2) . '" width="' . $barLen . '" height="' . $barH . '" fill="#0000F0"></rect>';
+            }
+
+            // Contribution value
+            if ($v > 0) {
+                $svg .= '<text x="' . ($labelW + $gap + $barLen + 3) . '" y="' . $y . '" dominant-baseline="middle" font-family="Arial,Helvetica,sans-serif" font-size="11" fill="#333333">' . $v . '</text>';
+            }
+        }
+
+        $svg .= '</svg>';
+        return $svg;
     }
 
     function _makeAuthorLink($author, $name, $type)
